@@ -1,0 +1,786 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>ChatWS — Real-Time Chat</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet"/>
+<style>
+  :root {
+    --bg:       #0c0d0f;
+    --surface:  #13151a;
+    --panel:    #1a1d24;
+    --border:   #252830;
+    --accent:   #7fff6e;
+    --accent2:  #4fc3f7;
+    --accent3:  #ff6b6b;
+    --accent4:  #ffd166;
+    --text:     #e0e2e8;
+    --muted:    #5a5f6e;
+    --online:   #7fff6e;
+    --away:     #ffd166;
+    --offline:  #5a5f6e;
+    --dm-color: #c084fc;
+    --sys-color:#4fc3f7;
+    --radius:   6px;
+    --mono:     'JetBrains Mono', monospace;
+    --sans:     'Syne', sans-serif;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 13px;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* ── Login overlay ── */
+  #login-screen {
+    position: fixed; inset: 0;
+    background: var(--bg);
+    display: flex; align-items: center; justify-content: center;
+    z-index: 100;
+    flex-direction: column;
+    gap: 32px;
+  }
+  #login-screen h1 {
+    font-family: var(--sans);
+    font-size: 2.4rem;
+    font-weight: 800;
+    letter-spacing: -1px;
+    color: var(--accent);
+    text-shadow: 0 0 40px rgba(127,255,110,0.3);
+  }
+  .login-box {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 32px 40px;
+    display: flex; flex-direction: column; gap: 16px;
+    width: 340px;
+  }
+  .login-box label {
+    font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px;
+  }
+  .login-box input {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 14px;
+    padding: 10px 14px;
+    outline: none;
+    transition: border-color .2s;
+    width: 100%;
+  }
+  .login-box input:focus { border-color: var(--accent); }
+  .btn-connect {
+    background: var(--accent);
+    border: none; border-radius: var(--radius);
+    color: #0c0d0f;
+    cursor: pointer;
+    font-family: var(--sans);
+    font-size: 13px; font-weight: 700;
+    padding: 10px;
+    text-transform: uppercase; letter-spacing: 1px;
+    transition: opacity .15s, transform .1s;
+    width: 100%;
+    margin-top: 4px;
+  }
+  .btn-connect:hover { opacity: .85; transform: translateY(-1px); }
+  .login-err { color: var(--accent3); font-size: 12px; min-height: 16px; }
+
+  /* ── App shell ── */
+  #app { display: none; flex: 1; overflow: hidden; flex-direction: column; }
+  #app.visible { display: flex; }
+
+  /* Top bar */
+  #topbar {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center;
+    padding: 0 18px;
+    height: 48px;
+    flex-shrink: 0;
+    gap: 12px;
+  }
+  #topbar .logo {
+    font-family: var(--sans);
+    font-weight: 800; font-size: 1.1rem;
+    color: var(--accent);
+    letter-spacing: -0.5px;
+  }
+  #topbar .sep { color: var(--border); }
+  #topbar #room-title {
+    color: var(--accent2);
+    font-weight: 600; font-size: 13px;
+  }
+  #topbar #member-count { color: var(--muted); font-size: 11px; }
+  #topbar .spacer { flex: 1; }
+  .status-badge {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 11px; color: var(--muted);
+    cursor: pointer;
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    transition: border-color .2s;
+  }
+  .status-badge:hover { border-color: var(--accent); }
+  .status-dot { width: 7px; height: 7px; border-radius: 50%; }
+  .status-dot.online  { background: var(--online); box-shadow: 0 0 6px var(--online); }
+  .status-dot.away    { background: var(--away);   box-shadow: 0 0 6px var(--away);   }
+  .status-dot.offline { background: var(--offline); }
+  #my-username { font-weight: 600; color: var(--text); }
+
+  /* Main area */
+  #main { display: flex; flex: 1; overflow: hidden; }
+
+  /* Sidebar */
+  #sidebar {
+    width: 200px;
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    display: flex; flex-direction: column;
+    flex-shrink: 0;
+    overflow: hidden;
+  }
+  .sidebar-section {
+    padding: 14px 14px 6px;
+    font-size: 10px; font-weight: 600;
+    color: var(--muted); text-transform: uppercase; letter-spacing: 1.5px;
+  }
+  #room-list, #user-list { list-style: none; overflow-y: auto; }
+  .room-item, .user-item {
+    padding: 7px 14px;
+    cursor: pointer;
+    border-radius: 4px;
+    margin: 1px 6px;
+    display: flex; align-items: center; gap: 8px;
+    font-size: 12px;
+    transition: background .15s;
+  }
+  .room-item:hover, .user-item:hover { background: var(--panel); }
+  .room-item.active { background: rgba(127,255,110,.08); color: var(--accent); }
+  .room-item span { color: var(--muted); }
+  .user-item .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+  .user-item .dot.online  { background: var(--online); }
+  .user-item .dot.away    { background: var(--away); }
+  .user-item .dot.offline { background: var(--offline); }
+  .user-item .uname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .user-item .dm-btn {
+    font-size: 10px; color: var(--dm-color);
+    opacity: 0; transition: opacity .15s;
+    background: none; border: none; cursor: pointer; padding: 0;
+    font-family: var(--mono);
+  }
+  .user-item:hover .dm-btn { opacity: 1; }
+
+  .add-room {
+    margin: 6px 10px;
+    display: flex; gap: 6px;
+  }
+  .add-room input {
+    flex: 1;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    color: var(--text);
+    font-family: var(--mono); font-size: 12px;
+    padding: 5px 8px; outline: none;
+  }
+  .add-room input:focus { border-color: var(--accent); }
+  .add-room button {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    color: var(--accent);
+    cursor: pointer; font-size: 14px; padding: 2px 8px;
+    transition: background .15s;
+  }
+  .add-room button:hover { background: rgba(127,255,110,.1); }
+
+  /* Chat area */
+  #chat-area {
+    flex: 1; display: flex; flex-direction: column; overflow: hidden;
+    background: var(--bg);
+  }
+
+  /* DM header */
+  #dm-banner {
+    display: none;
+    background: rgba(192,132,252,.08);
+    border-bottom: 1px solid rgba(192,132,252,.2);
+    padding: 8px 18px;
+    font-size: 12px; color: var(--dm-color);
+    align-items: center; gap: 8px;
+  }
+  #dm-banner.visible { display: flex; }
+  #dm-banner button {
+    margin-left: auto; background: none; border: none; cursor: pointer;
+    color: var(--muted); font-size: 14px; line-height: 1;
+  }
+
+  /* Messages */
+  #messages {
+    flex: 1; overflow-y: auto;
+    padding: 16px 20px;
+    display: flex; flex-direction: column; gap: 2px;
+    scroll-behavior: smooth;
+  }
+  #messages::-webkit-scrollbar { width: 4px; }
+  #messages::-webkit-scrollbar-track { background: transparent; }
+  #messages::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+  .msg {
+    display: flex; gap: 12px;
+    padding: 3px 6px; border-radius: 4px;
+    line-height: 1.5;
+    animation: fadeIn .2s ease;
+  }
+  .msg:hover { background: var(--surface); }
+  .msg .ts { color: var(--muted); font-size: 11px; flex-shrink: 0; width: 58px; margin-top: 1px; }
+  .msg .sender { color: var(--accent2); font-weight: 600; min-width: 80px; flex-shrink: 0; }
+  .msg.dm .sender { color: var(--dm-color); }
+  .msg.system { color: var(--sys-color); font-style: italic; font-size: 11px; }
+  .msg.system .sender { color: var(--sys-color); }
+  .msg .content { color: var(--text); word-break: break-word; flex: 1; }
+  .msg .content a { color: var(--accent); text-decoration: none; }
+  .msg .content a:hover { text-decoration: underline; }
+  .msg.dm { border-left: 2px solid var(--dm-color); padding-left: 10px; }
+
+  #typing-indicator {
+    height: 22px; padding: 0 26px;
+    display: flex; align-items: center;
+    font-size: 11px; color: var(--muted); font-style: italic;
+  }
+  .dots { display: inline-flex; gap: 3px; margin-left: 4px; }
+  .dots span {
+    display: inline-block; width: 4px; height: 4px; border-radius: 50%;
+    background: var(--muted); animation: bounce .9s infinite;
+  }
+  .dots span:nth-child(2) { animation-delay: .15s; }
+  .dots span:nth-child(3) { animation-delay: .3s; }
+
+  /* Input area */
+  #input-area {
+    border-top: 1px solid var(--border);
+    padding: 12px 16px;
+    display: flex; gap: 10px; align-items: flex-end;
+    background: var(--surface);
+  }
+  #msg-input {
+    flex: 1;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    color: var(--text);
+    font-family: var(--mono); font-size: 13px;
+    padding: 9px 14px;
+    outline: none; resize: none;
+    min-height: 40px; max-height: 120px;
+    transition: border-color .2s;
+    line-height: 1.5;
+  }
+  #msg-input:focus { border-color: var(--accent); }
+  #msg-input::placeholder { color: var(--muted); }
+  .send-btn {
+    background: var(--accent);
+    border: none; border-radius: var(--radius);
+    color: #0c0d0f;
+    cursor: pointer;
+    font-family: var(--sans); font-size: 12px; font-weight: 700;
+    padding: 9px 16px; height: 40px;
+    text-transform: uppercase; letter-spacing: 0.5px;
+    transition: opacity .15s, transform .1s;
+    flex-shrink: 0;
+  }
+  .send-btn:hover { opacity: .85; transform: translateY(-1px); }
+  .send-btn:disabled { opacity: .4; cursor: not-allowed; transform: none; }
+
+  /* Search bar */
+  #search-bar {
+    display: flex; gap: 8px; padding: 6px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+  }
+  #search-input {
+    flex: 1;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    color: var(--text);
+    font-family: var(--mono); font-size: 12px;
+    padding: 5px 10px; outline: none;
+  }
+  #search-input:focus { border-color: var(--accent2); }
+  #search-btn {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    color: var(--accent2);
+    cursor: pointer; font-family: var(--mono); font-size: 12px;
+    padding: 5px 12px; transition: background .15s;
+  }
+  #search-btn:hover { background: rgba(79,195,247,.08); }
+
+  /* Animations */
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+  @keyframes bounce { 0%,80%,100% { transform: translateY(0); } 40% { transform: translateY(-4px); } }
+
+  /* Scrollbar global */
+  * { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+
+  /* Status menu */
+  #status-menu {
+    position: fixed; top: 54px; right: 16px;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: var(--radius); overflow: hidden;
+    box-shadow: 0 8px 32px rgba(0,0,0,.5);
+    display: none; z-index: 50;
+  }
+  #status-menu.open { display: block; }
+  .status-opt {
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 16px; cursor: pointer;
+    font-size: 12px; transition: background .15s;
+  }
+  .status-opt:hover { background: var(--bg); }
+</style>
+</head>
+<body>
+
+<!-- ── Login Screen ── -->
+<div id="login-screen">
+  <h1>ChatWS</h1>
+  <div class="login-box">
+    <label for="inp-user">Username</label>
+    <input id="inp-user" type="text" placeholder="e.g. alice" maxlength="20" autocomplete="off"/>
+    <label for="inp-host">WebSocket Server</label>
+    <input id="inp-host" type="text" value="ws://localhost:8765"/>
+    <div class="login-err" id="login-err"></div>
+    <button class="btn-connect" id="btn-connect">Connect</button>
+  </div>
+</div>
+
+<!-- ── App ── -->
+<div id="app">
+  <!-- Top bar -->
+  <div id="topbar">
+    <span class="logo">ChatWS</span>
+    <span class="sep">/</span>
+    <span id="room-title">#general</span>
+    <span id="member-count"></span>
+    <div class="spacer"></div>
+    <div class="status-badge" id="status-toggle">
+      <div class="status-dot online" id="my-dot"></div>
+      <span id="my-username"></span>
+    </div>
+  </div>
+
+  <!-- Status menu -->
+  <div id="status-menu">
+    <div class="status-opt" data-status="online"><div class="status-dot online"></div>Online</div>
+    <div class="status-opt" data-status="away"><div class="status-dot away"></div>Away</div>
+    <div class="status-opt" data-status="offline"><div class="status-dot offline"></div>Appear Offline</div>
+  </div>
+
+  <div id="main">
+    <!-- Sidebar -->
+    <div id="sidebar">
+      <div class="sidebar-section">Rooms</div>
+      <ul id="room-list"></ul>
+      <div class="add-room">
+        <input id="new-room-inp" placeholder="new room…" maxlength="20"/>
+        <button id="new-room-btn">+</button>
+      </div>
+      <div class="sidebar-section" style="margin-top:10px;">Online</div>
+      <ul id="user-list"></ul>
+    </div>
+
+    <!-- Chat area -->
+    <div id="chat-area">
+      <div id="dm-banner">
+        <span>💬 Direct message with <strong id="dm-peer"></strong></span>
+        <button id="dm-close">✕</button>
+      </div>
+      <div id="search-bar">
+        <input id="search-input" placeholder="Search messages… (type to filter this room)"/>
+        <button id="search-btn">Search</button>
+      </div>
+      <div id="messages"></div>
+      <div id="typing-indicator"></div>
+      <div id="input-area">
+        <textarea id="msg-input" rows="1" placeholder="Message #general…"></textarea>
+        <button class="send-btn" id="send-btn">Send</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ── State ────────────────────────────────────────────────────────────────────
+let ws = null;
+let myName = '';
+let currentRoom = 'general';
+let dmPeer = null;         // null = room mode, string = DM peer
+let myStatus = 'online';
+let roomMembers = {};      // room -> [users]
+let typingTimers = {};     // user -> timer
+let allPresence = {};
+
+// ── Utilities ────────────────────────────────────────────────────────────────
+const $ = id => document.getElementById(id);
+
+function linkify(text) {
+  return text.replace(/(https?:\/\/[^\s]+)/g, '<a href="$1" target="_blank" rel="noreferrer">$1</a>');
+}
+
+function scrollBottom() {
+  const el = $('messages');
+  el.scrollTop = el.scrollHeight;
+}
+
+function renderMsg({ ts, sender, content, type = 'room' }) {
+  const div = document.createElement('div');
+  div.className = `msg ${type}`;
+  if (type === 'system') {
+    div.innerHTML = `<span class="ts">${ts || ''}</span><span class="sender">—</span><span class="content">${content}</span>`;
+  } else {
+    div.innerHTML = `<span class="ts">${ts || ''}</span><span class="sender">${sender}</span><span class="content">${linkify(content)}</span>`;
+  }
+  return div;
+}
+
+function addMessage(data) {
+  const msgs = $('messages');
+  msgs.appendChild(renderMsg(data));
+  scrollBottom();
+}
+
+// ── Sidebar rendering ─────────────────────────────────────────────────────────
+function renderRooms() {
+  const list = $('room-list');
+  if (!list) return;
+  const rooms = Object.keys(roomMembers);
+  list.innerHTML = '';
+  // always show 'general' first
+  const all = ['general', ...rooms.filter(r => r !== 'general')];
+  // dedupe
+  const seen = new Set();
+  all.forEach(room => {
+    if (seen.has(room)) return; seen.add(room);
+    const li = document.createElement('li');
+    li.className = 'room-item' + (room === currentRoom && !dmPeer ? ' active' : '');
+    li.innerHTML = `<span>#</span>${room}`;
+    li.onclick = () => switchRoom(room);
+    list.appendChild(li);
+  });
+}
+
+function renderUsers() {
+  const list = $('user-list');
+  if (!list) return;
+  list.innerHTML = '';
+  Object.entries(allPresence).sort((a,b) => {
+    const order = { online: 0, away: 1, offline: 2 };
+    return (order[a[1]] ?? 3) - (order[b[1]] ?? 3);
+  }).forEach(([user, status]) => {
+    if (user === myName) return;
+    const li = document.createElement('li');
+    li.className = 'user-item';
+    li.innerHTML = `<div class="dot ${status}"></div><span class="uname">${user}</span><button class="dm-btn" title="DM">DM</button>`;
+    li.querySelector('.dm-btn').onclick = e => { e.stopPropagation(); openDM(user); };
+    list.appendChild(li);
+  });
+}
+
+// ── Room switching ────────────────────────────────────────────────────────────
+function switchRoom(room) {
+  dmPeer = null;
+  $('dm-banner').classList.remove('visible');
+  currentRoom = room;
+  $('room-title').textContent = '#' + room;
+  $('msg-input').placeholder = `Message #${room}…`;
+  $('messages').innerHTML = '';
+  ws.send(JSON.stringify({ type: 'join', room }));
+  renderRooms();
+  updateMemberCount();
+  $('typing-indicator').textContent = '';
+}
+
+function updateMemberCount() {
+  const el = $('member-count');
+  if (!el) return;
+  const members = roomMembers[currentRoom] || [];
+  el.textContent = members.length ? `· ${members.length} online` : '';
+}
+
+// ── DM ────────────────────────────────────────────────────────────────────────
+function openDM(peer) {
+  dmPeer = peer;
+  $('dm-peer').textContent = peer;
+  $('dm-banner').classList.add('visible');
+  $('msg-input').placeholder = `Message @${peer}…`;
+  $('room-title').textContent = `@${peer}`;
+  $('messages').innerHTML = '';
+  renderRooms();
+}
+
+$('dm-close').onclick = () => switchRoom(currentRoom);
+
+// ── Typing ────────────────────────────────────────────────────────────────────
+let isTyping = false;
+let typingTimeout = null;
+
+$('msg-input').addEventListener('input', () => {
+  if (!ws || dmPeer) return;
+  if (!isTyping) {
+    isTyping = true;
+    ws.send(JSON.stringify({ type: 'typing', room: currentRoom, typing: true }));
+  }
+  clearTimeout(typingTimeout);
+  typingTimeout = setTimeout(() => {
+    isTyping = false;
+    ws.send(JSON.stringify({ type: 'typing', room: currentRoom, typing: false }));
+  }, 2000);
+
+  // auto-grow
+  const ta = $('msg-input');
+  ta.style.height = 'auto';
+  ta.style.height = Math.min(ta.scrollHeight, 120) + 'px';
+});
+
+// ── Send ──────────────────────────────────────────────────────────────────────
+function sendMsg() {
+  const content = $('msg-input').value.trim();
+  if (!content || !ws) return;
+  $('msg-input').value = '';
+  $('msg-input').style.height = 'auto';
+
+  if (dmPeer) {
+    ws.send(JSON.stringify({ type: 'dm', to: dmPeer, content }));
+  } else {
+    ws.send(JSON.stringify({ type: 'message', room: currentRoom, content }));
+  }
+
+  // Stop typing
+  if (isTyping) {
+    isTyping = false;
+    clearTimeout(typingTimeout);
+    ws.send(JSON.stringify({ type: 'typing', room: currentRoom, typing: false }));
+  }
+}
+
+$('send-btn').onclick = sendMsg;
+$('msg-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMsg(); }
+});
+
+// ── Search ────────────────────────────────────────────────────────────────────
+$('search-btn').onclick = () => {
+  const q = $('search-input').value.trim();
+  if (!q || !ws) return;
+  ws.send(JSON.stringify({ type: 'message', room: currentRoom, content: `/search ${q}` }));
+};
+$('search-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter') $('search-btn').click();
+});
+
+// ── Status ────────────────────────────────────────────────────────────────────
+$('status-toggle').onclick = e => {
+  e.stopPropagation();
+  $('status-menu').classList.toggle('open');
+};
+document.addEventListener('click', () => $('status-menu').classList.remove('open'));
+
+document.querySelectorAll('.status-opt').forEach(el => {
+  el.onclick = () => {
+    myStatus = el.dataset.status;
+    $('my-dot').className = `status-dot ${myStatus}`;
+    $('status-menu').classList.remove('open');
+    if (ws) ws.send(JSON.stringify({ type: 'presence', status: myStatus }));
+  };
+});
+
+// ── New room ──────────────────────────────────────────────────────────────────
+$('new-room-btn').onclick = () => {
+  const r = $('new-room-inp').value.trim().replace(/\s+/g, '-').toLowerCase();
+  if (!r || !ws) return;
+  $('new-room-inp').value = '';
+  ws.send(JSON.stringify({ type: 'join', room: r }));
+  roomMembers[r] = roomMembers[r] || [];
+  switchRoom(r);
+};
+$('new-room-inp').addEventListener('keydown', e => { if (e.key === 'Enter') $('new-room-btn').click(); });
+
+// ── Typing indicator display ──────────────────────────────────────────────────
+const roomTyping = new Set(); // users typing in current room
+
+function updateTypingIndicator() {
+  const ind = $('typing-indicator');
+  const typingNow = [...roomTyping];
+  if (typingNow.length === 0) { ind.innerHTML = ''; return; }
+  const names = typingNow.join(', ');
+  ind.innerHTML = `${names} ${typingNow.length > 1 ? 'are' : 'is'} typing<span class="dots"><span></span><span></span><span></span></span>`;
+}
+
+// ── WebSocket message handler ─────────────────────────────────────────────────
+function handleMessage(event) {
+  const data = JSON.parse(event.data);
+
+  switch (data.type) {
+
+    case 'connected':
+      myName = data.username;
+      $('my-username').textContent = myName;
+      // rooms from server
+      (data.rooms || []).forEach(r => { roomMembers[r] = roomMembers[r] || []; });
+      renderRooms();
+      break;
+
+    case 'history':
+      $('messages').innerHTML = '';
+      data.messages.forEach(m => addMessage({ ...m, type: 'room' }));
+      break;
+
+    case 'message':
+      if (data.room === currentRoom && !dmPeer)
+        addMessage({ ts: data.ts, sender: data.sender, content: data.content, type: 'room' });
+      break;
+
+    case 'dm':
+      if (dmPeer && (data.from === dmPeer || data.to === dmPeer))
+        addMessage({ ts: data.ts, sender: data.from, content: data.content, type: 'dm' });
+      else if (!dmPeer && (data.from === myName || data.to === myName)) {
+        // Flash notification if not in DM view
+        const note = document.createElement('div');
+        note.style.cssText = `
+          position:fixed; bottom:70px; right:20px;
+          background:var(--panel); border:1px solid var(--dm-color);
+          border-radius:8px; padding:10px 14px; font-size:12px;
+          color:var(--dm-color); cursor:pointer; z-index:99;
+          animation:fadeIn .2s ease;
+        `;
+        const peer = data.from === myName ? data.to : data.from;
+        note.textContent = `📨 DM from ${peer}: ${data.content.slice(0,40)}`;
+        note.onclick = () => { openDM(peer); note.remove(); };
+        document.body.appendChild(note);
+        setTimeout(() => note.remove(), 5000);
+      }
+      break;
+
+    case 'system':
+      if (data.room === currentRoom)
+        addMessage({ ts: data.ts, sender: '—', content: data.content, type: 'system' });
+      break;
+
+    case 'typing':
+      if (data.room === currentRoom && data.user !== myName) {
+        if (data.typing) {
+          roomTyping.add(data.user);
+          clearTimeout(typingTimers[data.user]);
+          typingTimers[data.user] = setTimeout(() => {
+            roomTyping.delete(data.user);
+            updateTypingIndicator();
+          }, 3000);
+        } else {
+          roomTyping.delete(data.user);
+          clearTimeout(typingTimers[data.user]);
+        }
+        updateTypingIndicator();
+      }
+      break;
+
+    case 'presence':
+      allPresence = data.users;
+      renderUsers();
+      break;
+
+    case 'room_members':
+      roomMembers[data.room] = data.members;
+      if (data.room === currentRoom) updateMemberCount();
+      renderRooms();
+      break;
+
+    case 'search_results':
+      $('messages').innerHTML = '';
+      if (!data.results.length) {
+        addMessage({ ts: '', sender: 'search', content: `No results for "${data.query}"`, type: 'system' });
+      } else {
+        data.results.forEach(r =>
+          addMessage({ ts: r.ts.slice(11,19), sender: r.sender, content: r.content, type: 'room' })
+        );
+      }
+      break;
+
+    case 'error':
+      $('login-err').textContent = data.content;
+      break;
+  }
+}
+
+// ── Connect ───────────────────────────────────────────────────────────────────
+$('btn-connect').onclick = connect;
+$('inp-user').addEventListener('keydown', e => { if (e.key === 'Enter') connect(); });
+$('inp-host').addEventListener('keydown', e => { if (e.key === 'Enter') connect(); });
+
+function connect() {
+  const username = $('inp-user').value.trim();
+  const host     = $('inp-host').value.trim();
+  if (!username) { $('login-err').textContent = 'Enter a username.'; return; }
+  if (!host)     { $('login-err').textContent = 'Enter a server URL.'; return; }
+
+  $('btn-connect').disabled = true;
+  $('login-err').textContent = 'Connecting…';
+
+  try {
+    ws = new WebSocket(host);
+  } catch(e) {
+    $('login-err').textContent = 'Invalid WebSocket URL.';
+    $('btn-connect').disabled = false;
+    return;
+  }
+
+  ws.onopen = () => {
+    ws.send(JSON.stringify({ type: 'connect', username }));
+  };
+
+  ws.onmessage = e => {
+    try {
+      const data = JSON.parse(e.data);
+      // Show app on first successful connect
+      if (data.type === 'connected') {
+        $('login-screen').style.display = 'none';
+        $('app').classList.add('visible');
+      }
+      handleMessage(e);
+    } catch(err) {
+      console.error('handleMessage error:', err, e.data);
+    }
+  };
+
+  ws.onerror = (err) => {
+    console.error('WebSocket error:', err);
+    $('login-err').textContent = 'Connection failed. Is the server running?';
+    $('btn-connect').disabled = false;
+  };
+
+  ws.onclose = (e) => {
+    console.log('WebSocket closed:', e.code, e.reason);
+    if ($('app').classList.contains('visible')) {
+      addMessage({ ts: '', sender: '—', content: 'Disconnected from server.', type: 'system' });
+    }
+    $('btn-connect').disabled = false;
+  };
+}
+</script>
+</body>
+</html>
